@@ -71,11 +71,10 @@
       <dt>Tu usuario</dt><dd id="c-usuario"></dd>
       <dt>Al autorizar se te enviará de vuelta a</dt><dd id="c-destino"></dd>
     </dl>
-    <p style="font-size:14px;margin:16px 0 0;">Con este acceso la aplicación podrá, a tu nombre:</p>
+    <p style="font-size:14px;margin:16px 0 0;">Al autorizar, la aplicación actúa con tu usuario de CARO:</p>
     <ul>
-      <li>Consultar clientes, proveedores, contratos y correspondencia.</li>
-      <li>Crear y editar borradores de correspondencia.</li>
-      <li>Enviar correspondencia por correo desde tu cuenta @hidivo.com.</li>
+      <li>El conector de Claude solo usa Correspondencia: consultar, crear y editar borradores, y enviar correos desde tu cuenta @hidivo.com.</li>
+      <li>El permiso que entregas es el de tu usuario completo, con el mismo acceso a los datos que tienes en CARO.</li>
     </ul>
     <div id="c-aviso" class="msg aviso" hidden></div>
     <div class="acciones">
@@ -98,12 +97,15 @@
 // Comparte la sesión con la app porque vive en el mismo origen.
 const SUPABASE_URL = 'https://dogsqwnmuslhtfwabvta.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRvZ3Nxd25tdXNsaHRmd2FidnRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjc3NjQsImV4cCI6MjA5NzkwMzc2NH0.KDhWAKU89qLQDtmlDGhZw9Mr1dWflqhpWEgEZNsSBas';
-// Destinos de retorno conocidos; cualquier otro muestra una advertencia.
-const DESTINOS_CONFIABLES = ['claude.ai', 'claude.com'];
+// Únicos destinos de retorno permitidos. Como el permiso equivale al
+// usuario completo, una solicitud que devuelva a otro sitio NO se puede
+// autorizar desde esta pantalla (protege contra enlaces de terceros).
+const DESTINOS_CONFIABLES = ['claude.ai'];
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const authorizationId = new URLSearchParams(location.search).get('authorization_id');
 const $ = (id) => document.getElementById(id);
+let destinoConfiable = false;
 
 function mostrar(vista) {
   for (const v of ['vista-cargando', 'vista-login', 'vista-consentimiento']) $(v).hidden = v !== vista;
@@ -139,16 +141,20 @@ async function iniciar() {
   let host = '';
   try { host = new URL(data.redirect_uri).hostname; } catch (_e) { host = data.redirect_uri || '(desconocido)'; }
   $('c-destino').textContent = host;
-  const confiable = DESTINOS_CONFIABLES.some((d) => host === d || host.endsWith('.' + d));
-  $('c-aviso').hidden = confiable;
-  if (!confiable) {
-    $('c-aviso').textContent = 'Este destino no es Claude. Autoriza solo si tú mismo iniciaste esta conexión y reconoces la aplicación.';
+  let esHttps = false;
+  try { esHttps = new URL(data.redirect_uri).protocol === 'https:'; } catch (_e) { /* destino ilegible */ }
+  destinoConfiable = esHttps && DESTINOS_CONFIABLES.includes(host);
+  $('c-aviso').hidden = destinoConfiable;
+  $('btn-autorizar').hidden = !destinoConfiable;
+  if (!destinoConfiable) {
+    $('c-aviso').textContent = 'Este destino no es Claude, así que no se puede autorizar desde aquí. Si no iniciaste tú esta conexión, pulsa Rechazar y avisa al administrador de CARO.';
   }
   mostrar('vista-consentimiento');
 }
 
 async function decidir(aprobar) {
   error('');
+  if (aprobar && !destinoConfiable) { error('Este destino no está permitido.'); return; }
   $('btn-autorizar').disabled = $('btn-rechazar').disabled = true;
   const { data, error: err } = aprobar
     ? await sb.auth.oauth.approveAuthorization(authorizationId)
