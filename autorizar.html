@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Autorizar acceso — CARO GdE</title>
+<link rel="icon" href="favicon.png">
+<style>
+  :root {
+    --color-primary: #0c447c; --color-bg: #f4f3ee; --color-surface: #ffffff;
+    --color-border: #d3d1c7; --color-text: #2c2c2a; --color-text-muted: #5f5e5a;
+    --color-danger: #a32d2d; --color-success: #3b6d11;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 24px; background: var(--color-bg); color: var(--color-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5;
+  }
+  .tarjeta {
+    width: 100%; max-width: 440px; background: var(--color-surface);
+    border: 1px solid var(--color-border); border-radius: 12px; padding: 28px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; color: var(--color-primary); text-wrap: balance; }
+  .sub { font-size: 13px; color: var(--color-text-muted); margin: 0 0 20px; }
+  label { display: block; font-size: 13px; margin: 12px 0 4px; }
+  input {
+    width: 100%; padding: 10px 12px; font: inherit; color: inherit;
+    border: 1px solid var(--color-border); border-radius: 8px; background: #fff;
+  }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .acciones { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+  button {
+    flex: 1; min-width: 130px; padding: 11px 14px; font: inherit; font-weight: 600; cursor: pointer;
+    border-radius: 8px; border: 1px solid var(--color-primary); background: var(--color-primary); color: #fff;
+  }
+  button.secundario { background: #fff; color: var(--color-text); border-color: var(--color-border); }
+  button:disabled { opacity: .6; cursor: default; }
+  dl { margin: 0; font-size: 14px; }
+  dt { font-size: 12px; color: var(--color-text-muted); margin-top: 12px; }
+  dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+  ul { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+  .msg { font-size: 14px; margin-top: 14px; padding: 10px 12px; border-radius: 8px; }
+  .msg.error { color: var(--color-danger); background: #fbeeee; }
+  .msg.aviso { color: #6b4a00; background: #fdf4dc; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="tarjeta">
+  <h1>CARO GdE — HIDIVO</h1>
+  <p class="sub">Autorización de acceso para una aplicación externa</p>
+
+  <section id="vista-cargando"><p>Cargando…</p></section>
+
+  <section id="vista-login" hidden>
+    <p>Inicia sesión con tu usuario de CARO para continuar.</p>
+    <form id="form-login">
+      <label for="login-email">Correo</label>
+      <input type="email" id="login-email" autocomplete="username" required>
+      <label for="login-password">Contraseña</label>
+      <input type="password" id="login-password" autocomplete="current-password" required>
+      <div class="acciones"><button type="submit" id="btn-login">Iniciar sesión</button></div>
+    </form>
+  </section>
+
+  <section id="vista-consentimiento" hidden>
+    <p><strong id="c-cliente"></strong> quiere conectarse a CARO con tu usuario.</p>
+    <dl>
+      <dt>Tu usuario</dt><dd id="c-usuario"></dd>
+      <dt>Al autorizar se te enviará de vuelta a</dt><dd id="c-destino"></dd>
+    </dl>
+    <p style="font-size:14px;margin:16px 0 0;">Con este acceso la aplicación podrá, a tu nombre:</p>
+    <ul>
+      <li>Consultar clientes, proveedores, contratos y correspondencia.</li>
+      <li>Crear y editar borradores de correspondencia.</li>
+      <li>Enviar correspondencia por correo desde tu cuenta @hidivo.com.</li>
+    </ul>
+    <div id="c-aviso" class="msg aviso" hidden></div>
+    <div class="acciones">
+      <button type="button" class="secundario" id="btn-rechazar">Rechazar</button>
+      <button type="button" id="btn-autorizar">Autorizar</button>
+    </div>
+    <p style="font-size:12px;color:var(--color-text-muted);margin:14px 0 0;">
+      ¿No eres tú? <a href="#" id="link-salir">Cambiar de usuario</a>
+    </p>
+  </section>
+
+  <div id="msg" class="msg error" role="alert" hidden></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// Pantalla de consentimiento OAuth de CARO (Supabase Auth como servidor
+// OAuth 2.1). Supabase redirige aquí con ?authorization_id=... cuando una
+// aplicación externa (por ejemplo el conector de Claude) pide acceso.
+// Comparte la sesión con la app porque vive en el mismo origen.
+const SUPABASE_URL = 'https://dogsqwnmuslhtfwabvta.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRvZ3Nxd25tdXNsaHRmd2FidnRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjc3NjQsImV4cCI6MjA5NzkwMzc2NH0.KDhWAKU89qLQDtmlDGhZw9Mr1dWflqhpWEgEZNsSBas';
+// Destinos de retorno conocidos; cualquier otro muestra una advertencia.
+const DESTINOS_CONFIABLES = ['claude.ai', 'claude.com'];
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const authorizationId = new URLSearchParams(location.search).get('authorization_id');
+const $ = (id) => document.getElementById(id);
+
+function mostrar(vista) {
+  for (const v of ['vista-cargando', 'vista-login', 'vista-consentimiento']) $(v).hidden = v !== vista;
+}
+function error(texto) { $('msg').textContent = texto; $('msg').hidden = !texto; }
+
+async function iniciar() {
+  error('');
+  if (!authorizationId) {
+    mostrar(null);
+    error('Falta el identificador de autorización. Vuelve a iniciar la conexión desde la aplicación.');
+    return;
+  }
+  if (!sb.auth.oauth) {
+    mostrar(null);
+    error('Esta página necesita una versión más reciente de la librería de Supabase.');
+    return;
+  }
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { mostrar('vista-login'); $('login-email').focus(); return; }
+
+  const { data, error: err } = await sb.auth.oauth.getAuthorizationDetails(authorizationId);
+  if (err || !data) {
+    mostrar(null);
+    error('No se pudo cargar la solicitud: ' + (err ? err.message : 'solicitud no válida') + '. Puede haber caducado; inicia la conexión otra vez.');
+    return;
+  }
+  // Si ya se había autorizado antes, Supabase devuelve directamente el retorno.
+  if (!data.authorization_id && data.redirect_url) { location.href = data.redirect_url; return; }
+
+  $('c-cliente').textContent = (data.client && data.client.name) || 'Una aplicación';
+  $('c-usuario').textContent = session.user.email;
+  let host = '';
+  try { host = new URL(data.redirect_uri).hostname; } catch (_e) { host = data.redirect_uri || '(desconocido)'; }
+  $('c-destino').textContent = host;
+  const confiable = DESTINOS_CONFIABLES.some((d) => host === d || host.endsWith('.' + d));
+  $('c-aviso').hidden = confiable;
+  if (!confiable) {
+    $('c-aviso').textContent = 'Este destino no es Claude. Autoriza solo si tú mismo iniciaste esta conexión y reconoces la aplicación.';
+  }
+  mostrar('vista-consentimiento');
+}
+
+async function decidir(aprobar) {
+  error('');
+  $('btn-autorizar').disabled = $('btn-rechazar').disabled = true;
+  const { data, error: err } = aprobar
+    ? await sb.auth.oauth.approveAuthorization(authorizationId)
+    : await sb.auth.oauth.denyAuthorization(authorizationId);
+  if (err || !data || !data.redirect_url) {
+    $('btn-autorizar').disabled = $('btn-rechazar').disabled = false;
+    error('No se pudo completar: ' + (err ? err.message : 'respuesta sin retorno') + '.');
+    return;
+  }
+  location.href = data.redirect_url;
+}
+
+$('form-login').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  error('');
+  $('btn-login').disabled = true;
+  const { error: err } = await sb.auth.signInWithPassword({
+    email: $('login-email').value.trim(), password: $('login-password').value,
+  });
+  $('btn-login').disabled = false;
+  if (err) { error('No se pudo iniciar sesión: ' + err.message); return; }
+  mostrar('vista-cargando');
+  iniciar();
+});
+$('btn-autorizar').addEventListener('click', () => decidir(true));
+$('btn-rechazar').addEventListener('click', () => decidir(false));
+$('link-salir').addEventListener('click', async (e) => { e.preventDefault(); await sb.auth.signOut(); iniciar(); });
+
+iniciar();
+</script>
+</body>
+</html>
