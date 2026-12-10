@@ -97,15 +97,22 @@
 // Comparte la sesión con la app porque vive en el mismo origen.
 const SUPABASE_URL = 'https://dogsqwnmuslhtfwabvta.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRvZ3Nxd25tdXNsaHRmd2FidnRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjc3NjQsImV4cCI6MjA5NzkwMzc2NH0.KDhWAKU89qLQDtmlDGhZw9Mr1dWflqhpWEgEZNsSBas';
-// Únicos destinos de retorno permitidos. Como el permiso equivale al
-// usuario completo, una solicitud que devuelva a otro sitio NO se puede
-// autorizar desde esta pantalla (protege contra enlaces de terceros).
-const DESTINOS_CONFIABLES = ['claude.ai'];
+// Únicos destinos de retorno permitidos: el origen debe ser exactamente uno
+// de estos (https, sin subdominios ni otros puertos). Como el permiso
+// equivale al usuario completo, una solicitud que devuelva a otro sitio NO
+// se puede autorizar desde esta pantalla (protege contra enlaces de terceros).
+const DESTINOS_CONFIABLES = ['https://claude.ai', 'https://claude.com'];
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const authorizationId = new URLSearchParams(location.search).get('authorization_id');
 const $ = (id) => document.getElementById(id);
 let destinoConfiable = false;
+
+// La misma regla vale para la solicitud que se muestra (redirect_uri) y para
+// el retorno que Supabase devuelve cuando ya había consentimiento (redirect_url).
+function esDestinoConfiable(url) {
+  try { return DESTINOS_CONFIABLES.includes(new URL(url).origin); } catch (_e) { return false; }
+}
 
 function mostrar(vista) {
   for (const v of ['vista-cargando', 'vista-login', 'vista-consentimiento']) $(v).hidden = v !== vista;
@@ -114,6 +121,7 @@ function error(texto) { $('msg').textContent = texto; $('msg').hidden = !texto; 
 
 async function iniciar() {
   error('');
+  destinoConfiable = false;
   if (!authorizationId) {
     mostrar(null);
     error('Falta el identificador de autorización. Vuelve a iniciar la conexión desde la aplicación.');
@@ -133,17 +141,26 @@ async function iniciar() {
     error('No se pudo cargar la solicitud: ' + (err ? err.message : 'solicitud no válida') + '. Puede haber caducado; inicia la conexión otra vez.');
     return;
   }
-  // Si ya se había autorizado antes, Supabase devuelve directamente el retorno.
-  if (!data.authorization_id && data.redirect_url) { location.href = data.redirect_url; return; }
+  // Si ya se había autorizado antes, Supabase aprueba sola la solicitud y
+  // devuelve directamente el retorno. El consentimiento se guarda por
+  // cliente, no por dirección de retorno, así que ese retorno pasa por la
+  // misma regla antes de navegar.
+  if (!data.authorization_id && data.redirect_url) {
+    if (!esDestinoConfiable(data.redirect_url)) {
+      mostrar(null);
+      error('Esta solicitud devuelve a un sitio que no es Claude y no se puede completar desde aquí. Avisa al administrador de CARO.');
+      return;
+    }
+    location.href = data.redirect_url;
+    return;
+  }
 
   $('c-cliente').textContent = (data.client && data.client.name) || 'Una aplicación';
   $('c-usuario').textContent = session.user.email;
   let host = '';
   try { host = new URL(data.redirect_uri).hostname; } catch (_e) { host = data.redirect_uri || '(desconocido)'; }
   $('c-destino').textContent = host;
-  let esHttps = false;
-  try { esHttps = new URL(data.redirect_uri).protocol === 'https:'; } catch (_e) { /* destino ilegible */ }
-  destinoConfiable = esHttps && DESTINOS_CONFIABLES.includes(host);
+  destinoConfiable = esDestinoConfiable(data.redirect_uri);
   $('c-aviso').hidden = destinoConfiable;
   $('btn-autorizar').hidden = !destinoConfiable;
   if (!destinoConfiable) {
